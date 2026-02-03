@@ -1,0 +1,6 @@
+fastapi
+uvicorn[standard]
+python-docx
+pillow
+jinja2
+python-multipart
