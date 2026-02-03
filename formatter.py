@@ -1946,16 +1946,3 @@ class DocxFormatter:
 
 
 
-if __name__ == "__main__":
-    book_title = input("Book Title: ")
-    chap_title = input("Chapter Title: ")
-    chap_num = input("Chapter Number: ")
-    try:
-        style = int(input("Select Style (1 or 2): "))
-    except ValueError:
-        style = 2
-
-    formatter = DocxFormatter("Bharathi chapter 4.docx", "Formatted Chapter Bharathi 4.docx", book_title, chap_title)
-    # You must pass the title variable (e.g., 'chapter_title' or "Introduction")
-    formatter.add_chapter_opening(chap_title, chap_num, style_choice=style)
-    formatter.save(strip_heading_numbers=False)
