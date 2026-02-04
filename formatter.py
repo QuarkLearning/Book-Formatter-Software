@@ -252,7 +252,7 @@ class DocxFormatter:
             jc.set(qn('w:val'), 'left')
 
             # ---------------------------------------------------------
-            # STEP D: SET ALL BORDERS TO 0.5 PT
+            # STEP D: SET GLOBAL TABLE BORDERS (Fallback)
             # ---------------------------------------------------------
             # Word XML measures borders in 1/8th of a point.
             # 0.5 pt = 4 eighths (4/8 = 1/2)
@@ -276,7 +276,7 @@ class DocxFormatter:
             tblPr.append(tblBorders)
 
             # ---------------------------------------------------------
-            # STEP E (NEW): FORCE CELL MARGINS (PADDING)
+            # STEP E: FORCE CELL MARGINS (PADDING)
             # ---------------------------------------------------------
             # InDesign ignores Word's "default" padding. We must set explicit
             # margins so InDesign knows to leave space inside the cell.
@@ -295,7 +295,7 @@ class DocxFormatter:
             tblPr.append(tblCellMar)
 
             # ---------------------------------------------------------
-            # STEP F (NEW): ENFORCE MINIMUM ROW HEIGHT
+            # STEP F: ENFORCE MINIMUM ROW HEIGHT
             # ---------------------------------------------------------
             # InDesign collapses rows to the exact font leading if no height
             # is specified. We enforce an "atLeast" height rule.
@@ -313,6 +313,35 @@ class DocxFormatter:
                 # 284 twips ~= 0.2 inches or ~14pt
                 trHeight.set(qn('w:val'), '284') 
                 trHeight.set(qn('w:hRule'), 'atLeast')
+
+            # ---------------------------------------------------------
+            # STEP G (NEW): FORCE CELL BORDERS (OVERRIDE CELL PRECEDENCE)
+            # ---------------------------------------------------------
+            # Cells often have their own borders defined which override Step D.
+            # We must iterate every single cell and force the 0.5pt border there too.
+            for row in table.rows:
+                for cell in row.cells:
+                    tcPr = cell._tc.get_or_add_tcPr()
+                    
+                    # Create new 0.5pt borders container for the cell
+                    tcBorders = OxmlElement('w:tcBorders')
+                    
+                    # Set all 4 sides explicitly
+                    for side in ['top', 'left', 'bottom', 'right']:
+                        border = OxmlElement(f'w:{side}')
+                        border.set(qn('w:val'), 'single')
+                        border.set(qn('w:sz'), '4')      # 4 = 0.5pt
+                        border.set(qn('w:color'), '000000')
+                        border.set(qn('w:space'), '0')
+                        tcBorders.append(border)
+                    
+                    # Remove OLD cell borders (the ones causing the issue)
+                    existing_tc_borders = tcPr.find(qn('w:tcBorders'))
+                    if existing_tc_borders is not None:
+                        tcPr.remove(existing_tc_borders)
+                    
+                    # Attach the new clean borders
+                    tcPr.append(tcBorders)
 
 
     
