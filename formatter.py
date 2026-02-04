@@ -712,8 +712,6 @@ class DocxFormatter:
             if text_lower.startswith("source:") or text_lower.startswith("source :"):
                 continue
 
-            style_name = para.style.name
-
             # --- 1. CLEANUP LOGIC ---
             
             # A. Title Match
