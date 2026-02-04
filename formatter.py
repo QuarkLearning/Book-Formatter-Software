@@ -1331,7 +1331,7 @@ class DocxFormatter:
             is_heading = False
             
             # 1. Check Styles
-            if para.style.name.startswith('Heading'):
+            if para.style and para.style.name.startswith('Heading'):
                 is_heading = True
             
             # 2. Check Visuals (Short + Bold/Caps + No Dot)
