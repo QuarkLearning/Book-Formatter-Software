@@ -1830,6 +1830,10 @@ class DocxFormatter:
             styles = self.doc.styles
             if style_name in styles:
                 style = styles[style_name]
+
+                # === ADD THESE TWO LINES HERE ===
+                if style_name == 'Normal':
+                    style.paragraph_format.widow_control = True
                 
                 # A. Update Standard Font Property
                 if target_font:
