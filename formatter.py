@@ -9,6 +9,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement, ns
 from docx.oxml.ns import qn
 from docx.shared import RGBColor
+from docx.enum.style import WD_STYLE_TYPE
 from docx.text.paragraph import Paragraph
 from docx.enum.section import WD_SECTION
 
@@ -1876,6 +1877,38 @@ class DocxFormatter:
                 rFonts.set(qn('w:eastAsia'), target_font)
                 
                 print(f" -> Style '{style_name}' updated to {target_font}")
+    
+    def ensure_custom_style(self, style_name, font_name, font_size):
+        """
+        Creates a dedicated style if it's missing.
+        Forces the font definition so InDesign picks it up.
+        """
+        styles = self.doc.styles
+        
+        # 1. Create or Get Style
+        if style_name not in styles:
+            print(f" -> Creating missing style: '{style_name}'")
+            style = styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
+            style.base_style = styles['Normal']
+        else:
+            style = styles[style_name]
+
+        # 2. Force Font Settings on the Style itself
+        style.font.name = font_name
+        style.font.size = Pt(font_size)
+        
+        # 3. XML FORCE (The InDesign Guarantee)
+        # This writes the font info into the deep XML that InDesign reads.
+        rPr = style.element.get_or_add_rPr()
+        rFonts = rPr.find(qn('w:rFonts'))
+        if rFonts is None:
+            rFonts = OxmlElement('w:rFonts')
+            rPr.append(rFonts)
+            
+        # Set all region types to ensure it sticks
+        rFonts.set(qn('w:ascii'), font_name)
+        rFonts.set(qn('w:hAnsi'), font_name)
+        rFonts.set(qn('w:cs'), font_name)
 
     def fit_content_to_margins(self):
         print("Fitting Images & SmartArt to Page Margins...")
@@ -1935,6 +1968,15 @@ class DocxFormatter:
 
     def save(self, strip_heading_numbers=False):
         print("Starting save pipeline...")
+
+        # --- STEP 0: ENSURE STYLE EXISTS (The Fix) ---
+        # Get config values
+        body_cfg = self.config.get("fonts", {}).get("body", {})
+        b_name = body_cfg.get("name", "Times New Roman")
+        b_size = body_cfg.get("size", 11)
+        
+        # Force create "Body Text" with these settings
+        self.ensure_custom_style("Body Text", b_name, b_size)
         
 
         self.apply_layout_specs() 
