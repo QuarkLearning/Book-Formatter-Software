@@ -42,6 +42,7 @@ class FontSettings(BaseModel):
     name: str = "Times New Roman"
     size: float = 11.0
     bold: Optional[bool] = False
+    italic: Optional[bool] = False
     case: Optional[str] = "TITLE"
 
 class FontsConfig(BaseModel):
@@ -70,7 +71,8 @@ class FullConfig(BaseModel):
     fonts: FontsConfig
     chapter_opening: ChapterOpeningConfig
 
-# --- HELPER: DOC CONVERSION ---
+# --- HELPER: DOC CONVERSION (IMPORT & EXPORT) ---
+
 def convert_doc_to_docx_headless(doc_path: str) -> str:
     """
     Converts a .doc file to .docx using LibreOffice in headless mode.
@@ -104,6 +106,35 @@ def convert_doc_to_docx_headless(doc_path: str) -> str:
         print(f"Conversion Error: {e.stderr.decode()}")
         raise HTTPException(status_code=422, detail="Failed to convert .doc file. The file might be corrupted.")
 
+def convert_docx_to_doc_headless(docx_path: str) -> str:
+    """
+    Converts a .docx file BACK to .doc using LibreOffice in headless mode.
+    Returns the path to the newly created .doc file.
+    """
+    out_dir = os.path.dirname(docx_path)
+    
+    # Command to convert TO .doc (binary Word 97-2003 format)
+    cmd = [
+        'libreoffice', '--headless', '--convert-to', 'doc', 
+        docx_path, '--outdir', out_dir
+    ]
+    
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        
+        # Calculate new filename
+        base_name = os.path.splitext(os.path.basename(docx_path))[0]
+        new_path = os.path.join(out_dir, base_name + ".doc")
+        
+        if not os.path.exists(new_path):
+            raise FileNotFoundError("LibreOffice export output not found.")
+            
+        return new_path
+        
+    except Exception as e:
+        print(f"Export Error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to convert output back to .doc format.")
+
 # --- 2. ROUTES ---
 
 @app.get("/")
@@ -117,7 +148,8 @@ async def process_doc(
     book_title: str = Form(...),
     chapter_title: str = Form(...),
     chapter_num: str = Form(...),
-    config_json: str = Form(...)
+    config_json: str = Form(...),
+    output_format: str = Form("docx") # New optional field (default: docx)
 ):
     # --- 1. VALIDATION ---
     filename = file.filename.lower()
@@ -144,7 +176,7 @@ async def process_doc(
         shutil.copyfileobj(file.file, buffer)
     file.file.close()
 
-    # 4. CONVERSION LOGIC (Branching)
+    # 4. CONVERSION LOGIC (Input Branching)
     docx_to_process = input_path
     
     if filename.endswith(".doc"):
@@ -167,12 +199,23 @@ async def process_doc(
 
     await run_in_threadpool(run_formatter_sync)
 
-    # 6. CLEANUP TASK
-    # Remove the entire temporary directory (cleans up input, converted docx, and output)
+    # --- 6. EXPORT LOGIC (Output Branching) ---
+    final_output_path = output_path # Default to the formatted .docx
+    media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    download_ext = ".docx"
+
+    # If user specifically requested .doc output
+    if output_format.lower() == "doc":
+        final_output_path = await run_in_threadpool(convert_docx_to_doc_headless, output_path)
+        media_type = "application/msword"
+        download_ext = ".doc"
+
+    # 7. CLEANUP TASK
+    # Remove the entire temporary directory (cleans up input, converted docx, doc, and output)
     background_tasks.add_task(shutil.rmtree, temp_dir)
 
     return FileResponse(
-        output_path,
-        filename=f"Formatted_{os.path.splitext(file.filename)[0]}.docx",
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        final_output_path,
+        filename=f"Formatted_{os.path.splitext(file.filename)[0]}{download_ext}",
+        media_type=media_type
     )

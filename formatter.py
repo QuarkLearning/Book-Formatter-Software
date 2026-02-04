@@ -823,6 +823,8 @@ class DocxFormatter:
                 h_bold = h_cfg.get("bold", True)
                 h_case = h_cfg.get("case", "TITLE").upper()
 
+                user_italic = h_cfg.get("italic", False)
+
                 if heading_level < 3:
                     para.alignment = WD_ALIGN_PARAGRAPH.LEFT
                 
@@ -833,7 +835,11 @@ class DocxFormatter:
                     run.font.size = Pt(h_size)
                     run.font.color.rgb = RGBColor(0, 0, 0)
                     run.bold = h_bold
-                    run.italic = False 
+                    
+                    if heading_level == 3:
+                        run.italic = user_italic
+                    else:
+                        run.italic = False
                     
                     if h_case == "UPPER": run.font.all_caps = True
                     elif h_case == "LOWER": run.font.all_caps = False; run.text = run.text.lower()
