@@ -1,12 +1,12 @@
-# Use a standard Python image (avoiding slim for better compatibility with LibreOffice)
+# Use standard Python 3.10 (not slim) to ensure better compatibility
 FROM python:3.10
 
-# Prevent Python from writing pyc files and enable unbuffered logging
+# Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 # Install system dependencies
-# We use default-jre which is more stable across different Debian versions
+# We use 'default-jre' because it automatically picks the compatible Java version
 RUN apt-get update && apt-get install -y \
     libreoffice-writer \
     libreoffice-java-common \
@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y \
     fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
+# Set work directory
 WORKDIR /app
 
 # Install Python dependencies

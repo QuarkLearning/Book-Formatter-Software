@@ -688,7 +688,13 @@ class DocxFormatter:
             if para._element.getparent().tag.endswith('tc'): continue
 
             if para._element.get("custom_heading") == "1": 
+
                 continue
+
+            if para.style is None:
+                style_name = "Normal" # Fallback to Normal if style is missing
+            else:
+                style_name = para.style.name
             
 
             text_lower = para.text.strip().lower()
