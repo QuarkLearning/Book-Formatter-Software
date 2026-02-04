@@ -907,6 +907,15 @@ class DocxFormatter:
 
                 else:
                     # STANDARD BODY PARAGRAPH
+
+                    # === THE FIX: FORCE "BODY TEXT" STYLE ===
+                    # This prevents InDesign from overriding "Normal" with "Basic Paragraph" (Arial 12)
+                    try:
+                        para.style = 'Body Text'
+                    except KeyError:
+                        # Fallback if the template is weird and lacks "Body Text"
+                        pass
+
                     para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                     para.paragraph_format.left_indent = Pt(0)
 
@@ -1817,6 +1826,7 @@ class DocxFormatter:
         # Format: 'Word Style Name': 'Config Key'
         style_map = {
             'Normal': 'body',       # Body text
+            'Body Text': 'body',
             'Heading 1': 'heading1',
             'Heading 2': 'heading2',
             'Heading 3': 'heading3',
@@ -1827,7 +1837,7 @@ class DocxFormatter:
             # 1. Get the config for this specific style (e.g., heading1 -> Franklin)
             # If config is missing, skip or fallback to body
             target_cfg = fonts_cfg.get(config_key)
-            if not target_cfg and style_name == 'Normal':
+            if not target_cfg and style_name in ['Normal', 'Body Text']:
                  # Fallback for Normal if completely missing
                  target_cfg = {'name': 'Times New Roman', 'size': 11}
             
