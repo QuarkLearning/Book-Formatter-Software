@@ -196,55 +196,102 @@ class DocxFormatter:
         print(f" -> Applied Layout: {layout_type.capitalize()} ({width}x{height})")
 
     def snap_tables_to_margins(self):
-        print("Snapping tables to page margins (Full Width) & Setting Borders...")
+        print("Snapping tables to page margins (Recursive + Deep Clean)...")
         
-        # 1. Calculate the Exact Printable Width (Page Width - Margins)
+        # 1. Calculate the Exact Printable Width
         section = self.doc.sections[0]
-        # Calculate width in EMUs
         available_width_emu = section.page_width - section.left_margin - section.right_margin
-        # Convert to Twips (1 Twip = 635 EMUs) - This is the unit Word tables use
         total_width_twips = int(available_width_emu / 635)
         
+        # 2. FIND ALL TABLES (RECURSIVE)
+        # self.doc.tables only sees top-level tables. 
+        # This XPath finds EVERY table, even if it's inside another table.
+        all_tables = self.doc.element.xpath('//w:tbl')
+        
+        # We need to skip the first few tables (Banner/Chapter Num) if requested
+        # Since we are iterating XML elements directly, we manually track the index.
         start_index = getattr(self, 'tables_to_skip', 0)
 
-        for i, table in enumerate(self.doc.tables):
+        for i, tbl_element in enumerate(all_tables):
             if i < start_index: continue
             
-            # Skip equation tables (optional, but good practice)
-            if table._element.xpath('.//m:oMath'): continue
+            # Skip equation tables (m:oMath)
+            if tbl_element.xpath('.//m:oMath'): continue
 
             # Get the Table Properties (tblPr)
-            tblPr = table._tbl.tblPr
-            
+            tblPr = tbl_element.tblPr
+            if tblPr is None:
+                tblPr = OxmlElement('w:tblPr')
+                tbl_element.insert(0, tblPr)
+
+            # =========================================================
+            # FIX 1: KILL THE "SUPER OVERRIDE" (tblPrEx)
+            # This hidden tag forces old formatting to persist. Delete it.
+            # =========================================================
+            tblPrEx = tblPr.find(qn('w:tblPrEx'))
+            if tblPrEx is not None:
+                tblPr.remove(tblPrEx)
+
+            # =========================================================
+            # FIX 2: NEUTRALIZE TABLE STYLE
+            # =========================================================
+            # Force style to 'TableGrid'
+            tblStyle = tblPr.find(qn('w:tblStyle'))
+            if tblStyle is None:
+                tblStyle = OxmlElement('w:tblStyle')
+                tblPr.append(tblStyle)
+            tblStyle.set(qn('w:val'), 'TableGrid')
+
+            # Disable "Look" (Conditional Formatting)
+            tblLook = tblPr.find(qn('w:tblLook'))
+            if tblLook is None:
+                tblLook = OxmlElement('w:tblLook')
+                tblPr.append(tblLook)
+            tblLook.set(qn('w:val'), '0000')
+
+            # =========================================================
+            # FIX 3: DEEP CLEAN CELLS (Double Scrubbing)
+            # =========================================================
+            # Since we are in XML land, we iterate rows/cells via XML children
+            for tr in tbl_element.xpath('.//w:tr'):
+                for tc in tr.xpath('.//w:tc'):
+                    tcPr = tc.get_or_add_tcPr()
+                    
+                    # A. Kill Cell Borders (tcBorders)
+                    tcBorders = tcPr.find(qn('w:tcBorders'))
+                    if tcBorders is not None:
+                        tcPr.remove(tcBorders)
+                    
+                    # B. Kill Paragraph Borders (pBdr) inside the cell
+                    for p in tc.xpath('.//w:p'):
+                        pPr = p.get_or_add_pPr()
+                        pBdr = pPr.find(qn('w:pBdr'))
+                        if pBdr is not None:
+                            pPr.remove(pBdr)
+
             # ---------------------------------------------------------
             # STEP A: FORCE WIDTH TO "PAGE WIDTH"
             # ---------------------------------------------------------
-            # We find or create the 'w:tblW' tag and set it to the full width
             tblW = tblPr.find(qn('w:tblW'))
             if tblW is None:
                 tblW = OxmlElement('w:tblW')
                 tblPr.append(tblW)
-            
-            # Set absolute width (dxa) to the calculated page width
             tblW.set(qn('w:w'), str(total_width_twips))
             tblW.set(qn('w:type'), 'dxa')
 
             # ---------------------------------------------------------
-            # STEP B: REMOVE INDENTATION (Start at Left Margin)
+            # STEP B: REMOVE INDENTATION
             # ---------------------------------------------------------
-            # We find or create the 'w:tblInd' tag and set it to 0
             tblInd = tblPr.find(qn('w:tblInd'))
             if tblInd is None:
                 tblInd = OxmlElement('w:tblInd')
                 tblPr.append(tblInd)
-            
             tblInd.set(qn('w:w'), '0')
             tblInd.set(qn('w:type'), 'dxa')
 
             # ---------------------------------------------------------
-            # STEP C: FORCE TABLE ALIGNMENT TO LEFT (Safety Check)
+            # STEP C: FORCE ALIGNMENT LEFT
             # ---------------------------------------------------------
-            # This ensures the table container itself starts at the left edge
             jc = tblPr.find(qn('w:jc'))
             if jc is None:
                 jc = OxmlElement('w:jc')
@@ -252,35 +299,26 @@ class DocxFormatter:
             jc.set(qn('w:val'), 'left')
 
             # ---------------------------------------------------------
-            # STEP D: SET GLOBAL TABLE BORDERS (Fallback)
+            # STEP D: SET GLOBAL TABLE BORDERS TO 0.5 PT
             # ---------------------------------------------------------
-            # Word XML measures borders in 1/8th of a point.
-            # 0.5 pt = 4 eighths (4/8 = 1/2)
-            
-            # 1. Create the Borders Container
             tblBorders = OxmlElement('w:tblBorders')
             
-            # 2. Define the sides (Top, Bottom, Left, Right, Inside Horizontal, Inside Vertical)
             for border_name in ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']:
                 border = OxmlElement(f'w:{border_name}')
-                border.set(qn('w:val'), 'single')  # Single solid line
-                border.set(qn('w:sz'), '4')        # 4 = 0.5pt
+                border.set(qn('w:val'), 'single')
+                border.set(qn('w:sz'), '4')       # 0.5pt
                 border.set(qn('w:space'), '0')
-                border.set(qn('w:color'), '000000') # Force Black
+                border.set(qn('w:color'), '000000') 
                 tblBorders.append(border)
             
-            # 3. Remove old borders (if any) and attach new ones
             existing_borders = tblPr.find(qn('w:tblBorders'))
             if existing_borders is not None:
                 tblPr.remove(existing_borders)
             tblPr.append(tblBorders)
 
             # ---------------------------------------------------------
-            # STEP E: FORCE CELL MARGINS (PADDING)
+            # STEP E: FORCE PADDING (MARGINS)
             # ---------------------------------------------------------
-            # InDesign ignores Word's "default" padding. We must set explicit
-            # margins so InDesign knows to leave space inside the cell.
-            # 100 dxa = ~5 pt.
             tblCellMar = OxmlElement('w:tblCellMar')
             for side in ['top', 'bottom', 'left', 'right']:
                 mar = OxmlElement(f'w:{side}')
@@ -288,60 +326,22 @@ class DocxFormatter:
                 mar.set(qn('w:type'), 'dxa')
                 tblCellMar.append(mar)
             
-            # Remove existing margins if present to avoid conflicts
             existing_mar = tblPr.find(qn('w:tblCellMar'))
             if existing_mar is not None:
                 tblPr.remove(existing_mar)
             tblPr.append(tblCellMar)
 
             # ---------------------------------------------------------
-            # STEP F: ENFORCE MINIMUM ROW HEIGHT
+            # STEP F: ROW HEIGHT (Via XML Loop)
             # ---------------------------------------------------------
-            # InDesign collapses rows to the exact font leading if no height
-            # is specified. We enforce an "atLeast" height rule.
-            for row in table.rows:
-                tr = row._tr
+            for tr in tbl_element.xpath('.//w:tr'):
                 trPr = tr.get_or_add_trPr()
-                
-                # Check if height already exists
                 trHeight = trPr.find(qn('w:trHeight'))
                 if trHeight is None:
                     trHeight = OxmlElement('w:trHeight')
                     trPr.append(trHeight)
-                
-                # Set rule to 'atLeast' (allows expansion for long text)
-                # 284 twips ~= 0.2 inches or ~14pt
                 trHeight.set(qn('w:val'), '284') 
                 trHeight.set(qn('w:hRule'), 'atLeast')
-
-            # ---------------------------------------------------------
-            # STEP G (NEW): FORCE CELL BORDERS (OVERRIDE CELL PRECEDENCE)
-            # ---------------------------------------------------------
-            # Cells often have their own borders defined which override Step D.
-            # We must iterate every single cell and force the 0.5pt border there too.
-            for row in table.rows:
-                for cell in row.cells:
-                    tcPr = cell._tc.get_or_add_tcPr()
-                    
-                    # Create new 0.5pt borders container for the cell
-                    tcBorders = OxmlElement('w:tcBorders')
-                    
-                    # Set all 4 sides explicitly
-                    for side in ['top', 'left', 'bottom', 'right']:
-                        border = OxmlElement(f'w:{side}')
-                        border.set(qn('w:val'), 'single')
-                        border.set(qn('w:sz'), '4')      # 4 = 0.5pt
-                        border.set(qn('w:color'), '000000')
-                        border.set(qn('w:space'), '0')
-                        tcBorders.append(border)
-                    
-                    # Remove OLD cell borders (the ones causing the issue)
-                    existing_tc_borders = tcPr.find(qn('w:tcBorders'))
-                    if existing_tc_borders is not None:
-                        tcPr.remove(existing_tc_borders)
-                    
-                    # Attach the new clean borders
-                    tcPr.append(tcBorders)
 
 
     
@@ -820,27 +820,28 @@ class DocxFormatter:
             if is_heading:
                 para._element.set("custom_heading", "1")
 
-                # --- HANGING INDENT LOGIC ---
-                indent_gap = Inches(0.35) 
+                match_regex = re.compile(r'^((?:(?:\d+(?:\.\d+)*)|(?:[IVX]+)|(?:UNIT|PART|SECTION)\s+\d+)[\.:]?)\s+(.*)', re.IGNORECASE)
                 
-                match = re.match(r'^((?:(?:\d+(?:\.\d+)*)|(?:[IVX]+)|(?:UNIT|PART|SECTION)\s+\d+)[\.:]?)\s+(.*)', text, re.IGNORECASE)
-
-                if strip_numbers:
-                    if match: para.text = match.group(2).strip()
-                    else: para.text = text
-                    para.paragraph_format.left_indent = Pt(0)
-                    para.paragraph_format.first_line_indent = Pt(0)
+                # --- UPDATED: REMOVED HANGING INDENT LOGIC ---
+                match = match_regex.match(text)
                 
+                if strip_numbers and match:
+                    # Option A: Remove Number completely
+                    para.text = match.group(2).strip()
                 elif match:
+                    # Option B: Keep Number, but remove Hanging Indent/Tab gap
                     number_part = match.group(1).strip()
                     text_body = match.group(2).strip()
-                    para.text = f"{number_part}\t{text_body}"
+                    
+                    # 1. Use SPACE instead of TAB
+                    para.text = f"{number_part} {text_body}"
+                    
+                    # 2. Force ZERO Indentation (Flush Left)
+                    para.paragraph_format.left_indent = Pt(0)
+                    para.paragraph_format.first_line_indent = Pt(0)
                     para.paragraph_format.tab_stops.clear_all()
-                    para.paragraph_format.tab_stops.add_tab_stop(indent_gap)
-                    para.paragraph_format.left_indent = indent_gap
-                    para.paragraph_format.first_line_indent = -indent_gap
-                
                 else:
+                    # Standard Heading (No number detected)
                     para.paragraph_format.left_indent = Pt(0)
                     para.paragraph_format.first_line_indent = Pt(0)
 
@@ -1111,63 +1112,60 @@ class DocxFormatter:
         return " ".join(result)
 
     def process_captions(self):
-        print("Formatting captions (Bold, Center, Title Case)...")
+        print("Formatting captions (Preserving Italics, Enforcing Body Style)...")
         
-        # --- CONFIGURATION (Dynamic with Body Fallback) ---
+        # --- CONFIGURATION ---
         fonts_cfg = self.config.get("fonts", {})
         body_cfg = fonts_cfg.get("body", {})
         cap_cfg = fonts_cfg.get("caption", {}) 
 
-        # Fallback Chain: Caption Config -> Body Config -> Default
-        cap_name = cap_cfg.get("name", body_cfg.get("name", "Times New Roman"))
-        cap_size = cap_cfg.get("size", body_cfg.get("size", 10)) 
-        cap_bold = cap_cfg.get("bold", True) 
-        # --------------------------------------------------
+        # USER REQUEST: "Always inherit body font and size"
+        # We pull Name and Size directly from Body Config to ensure consistency
+        target_name = body_cfg.get("name", "Times New Roman")
+        target_size = body_cfg.get("size", 11)
+        
+        # We only look at Caption Config for the BOLD setting (Default to True)
+        target_bold = cap_cfg.get("bold", True) 
+        # ---------------------
 
-        # Regex to find captions (e.g., "Figure 1.2", "Table 4", "Fig. 2")
-        # Case insensitive match
+        # Regex to find captions
         caption_pattern = re.compile(r'^\s*(Figure|Table|Fig\.?|Chart|Plate)\s+\d+', re.IGNORECASE)
 
         for para in self.doc.paragraphs:
             text = para.text.strip()
             
-            # Guards: 
-            # 1. Skip empty text
-            # 2. Skip if paragraph contains an image (don't center-align the image using this function)
-            # 3. Skip long text (captions are usually short, < 200 chars)
-            if not text or len(text) > 200:
-                continue
-            if para._element.xpath('.//*[local-name()="inline"] or .//*[local-name()="anchor"]'):
-                continue
-
-            text_lower = para.text.strip().lower()
-            
-            # GUARD: Skip "Source" lines completely
-            if text_lower.startswith("source:") or text_lower.startswith("source :"):
-                continue
+            # Guards
+            if not text or len(text) > 200: continue
+            if para._element.xpath('.//*[local-name()="inline"] or .//*[local-name()="anchor"]'): continue
+            if text.lower().startswith(("source:", "source :")): continue
 
             if caption_pattern.match(text):
                 # 1. Apply Center Alignment
                 para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                # Remove any existing indents so it centers perfectly
                 para.paragraph_format.first_line_indent = Pt(0)
                 para.paragraph_format.left_indent = Pt(0)
 
-                # 2. Apply Title Case & Bold
-                # The safest way to reformat text (Title Case) is to rewrite the run.
-                # Note: This removes custom formatting inside the caption (like italics on one word).
-                
-                # Convert to Title Case (e.g., "figure 4.2 overview" -> "Figure 4.2 Overview")
-                new_text = self.smart_title_case(text)
-                
-                # Clear existing content and add back formatted
-                para.clear() 
-                run = para.add_run(new_text)
-                
-                # Styling (Dynamic)
-                run.bold = cap_bold
-                run.font.name = cap_name
-                run.font.size = Pt(cap_size)
+                # 2. UPDATE RUNS (Do NOT clear/flatten)
+                # Iterating through runs allows us to update font properties 
+                # without destroying the underlying structure (like existing italics).
+                for run in para.runs:
+                    # Enforce Body Font Name
+                    if target_name:
+                        run.font.name = target_name
+                    
+                    # Enforce Body Font Size
+                    if target_size:
+                        run.font.size = Pt(target_size)
+                    
+                    # Apply Caption Bold Setting
+                    run.bold = target_bold
+                    
+                    # Force Black
+                    run.font.color.rgb = RGBColor(0, 0, 0)
+
+                    # CRITICAL: We do NOT set run.italic
+                    # If the text was italic in the original document (e.g., scientific names), 
+                    # it stays italic. If it was normal, it stays normal.
     def fix_paragraph_endings(self):
         print("Enforcing full stops (Smart MCQ & List Handling)...")
 
