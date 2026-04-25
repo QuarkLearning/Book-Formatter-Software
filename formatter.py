@@ -674,6 +674,384 @@ class DocxFormatter:
             
             self._set_paragraph_border(p_title, bottom={"sz": 6, "space": 4})
 
+
+        elif style_choice == 3:
+            # ---------------------------------------------------------------
+            # STYLE 3 (Sample 2):
+            # LEFT  — Number in thick-bordered box (circle look) stacked above
+            #         solid black "UNIT" bar
+            # RIGHT — Thick horizontal rule line at mid-height
+            # BELOW — Full-width centered chapter title
+            # ---------------------------------------------------------------
+            self.tables_to_skip = 1
+
+            left_col_inches = 0.85
+            left_col_twips  = int(left_col_inches * 1440)
+            right_col_twips = total_width_twips - left_col_twips
+
+            # === MAIN TABLE (2-col, no borders) ===
+            tbl3 = self.doc.add_table(rows=1, cols=2)
+            first_p._p.addprevious(tbl3._tbl)
+            tbl3.autofit = False
+            tbl3.allow_autofit = False
+
+            # Full-width tblW
+            tblPr3 = tbl3._tbl.tblPr
+            tblW3 = OxmlElement('w:tblW')
+            tblW3.set(qn('w:w'), str(total_width_twips))
+            tblW3.set(qn('w:type'), 'dxa')
+            tblPr3.append(tblW3)
+
+            # Kill table-level borders
+            tblBdr3 = OxmlElement('w:tblBorders')
+            for bn3 in ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']:
+                be3 = OxmlElement(f'w:{bn3}')
+                be3.set(qn('w:val'), 'nil')
+                tblBdr3.append(be3)
+            ex_bdr3 = tblPr3.find(qn('w:tblBorders'))
+            if ex_bdr3 is not None:
+                tblPr3.remove(ex_bdr3)
+            tblPr3.append(tblBdr3)
+
+            # Column widths
+            tbl3.columns[0].width = Inches(left_col_inches)
+            tbl3.columns[1].width = available_width_emu - Inches(left_col_inches)
+
+            # Kill cell borders
+            for cell3 in tbl3.rows[0].cells:
+                self._set_cell_border(cell3,
+                    top={"val": "nil"}, bottom={"val": "nil"},
+                    left={"val": "nil"}, right={"val": "nil"})
+
+            # ---- LEFT CELL: Number box + UNIT dark bar ----
+            lc3 = tbl3.cell(0, 0)
+
+            # Number paragraph – thick all-sides border simulates circle outline
+            p_n3 = lc3.paragraphs[0]
+            p_n3._element.set("custom_heading", "1")
+            p_n3.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_n3.paragraph_format.space_before = Pt(0)
+            p_n3.paragraph_format.space_after  = Pt(0)
+            rn3 = p_n3.add_run(str(chapter_num))
+            self._set_font(rn3, num_font, 22, bold=True)
+            self._set_paragraph_border(p_n3,
+                top={"val": "single", "sz": 18, "color": "000000"},
+                bottom={"val": "single", "sz": 18, "color": "000000"},
+                left={"val": "single", "sz": 18, "color": "000000"},
+                right={"val": "single", "sz": 18, "color": "000000"})
+
+            # UNIT dark bar (black fill, white spaced text)
+            p_u3 = lc3.add_paragraph()
+            p_u3._element.set("custom_heading", "1")
+            p_u3.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_u3.paragraph_format.space_before = Pt(0)
+            p_u3.paragraph_format.space_after  = Pt(0)
+            pPr_u3 = p_u3._p.get_or_add_pPr()
+            shd_u3 = OxmlElement('w:shd')
+            shd_u3.set(qn('w:val'), 'clear')
+            shd_u3.set(qn('w:color'), 'auto')
+            shd_u3.set(qn('w:fill'), '000000')
+            pPr_u3.append(shd_u3)
+            ru3 = p_u3.add_run("UNIT")
+            self._set_font(ru3, "Times New Roman", 9, bold=True,
+                           all_caps=True, color=RGBColor(255, 255, 255))
+            self._set_letter_spacing(ru3, 1)
+
+            # ---- RIGHT CELL: Thick horizontal rule at vertical mid-point ----
+            rc3 = tbl3.cell(0, 1)
+            p_rl3 = rc3.paragraphs[0]
+            p_rl3._element.set("custom_heading", "1")
+            p_rl3.paragraph_format.space_before = Pt(18)   # vertically centers rule
+            p_rl3.paragraph_format.space_after  = Pt(0)
+            self._set_paragraph_border(p_rl3,
+                bottom={"val": "single", "sz": 18, "color": "000000"})
+
+            # ---- FULL-WIDTH CENTERED TITLE (inserted after table) ----
+            p_title3 = first_p.insert_paragraph_before()
+            p_title3._element.set("custom_heading", "1")
+            p_title3.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_title3.paragraph_format.space_before = Pt(14)
+            p_title3.paragraph_format.space_after  = Pt(0)
+            rt3 = p_title3.add_run(final_title_text)
+            self._set_font(rt3, title_font, title_size, bold=title_bold, all_caps=is_all_caps)
+
+
+        elif style_choice == 4:
+            # ---------------------------------------------------------------
+            # STYLE 4 (Sample 3):
+            # Minimalist centered stack:
+            #   "Chapter"  (label word, medium bold)
+            #   "1"        (very large number, bold)
+            #   Title text (user font, bold)
+            #   ══════════ (double horizontal rule underneath title)
+            # ---------------------------------------------------------------
+            self.tables_to_skip = 0
+
+            # "Chapter" word — centered, slightly smaller than title
+            p_lbl4 = first_p.insert_paragraph_before()
+            p_lbl4._element.set("custom_heading", "1")
+            p_lbl4.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_lbl4.paragraph_format.space_before = Pt(24)
+            p_lbl4.paragraph_format.space_after  = Pt(0)
+            rl4 = p_lbl4.add_run("Chapter")
+            self._set_font(rl4, title_font, max(title_size - 2, 12), bold=True)
+
+            # Large chapter number
+            p_num4 = first_p.insert_paragraph_before()
+            p_num4._element.set("custom_heading", "1")
+            p_num4.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_num4.paragraph_format.space_before = Pt(4)
+            p_num4.paragraph_format.space_after  = Pt(0)
+            rn4 = p_num4.add_run(str(chapter_num))
+            self._set_font(rn4, num_font, num_size + 10, bold=True)
+
+            # Title with double bottom rule
+            p_title4 = first_p.insert_paragraph_before()
+            p_title4._element.set("custom_heading", "1")
+            p_title4.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_title4.paragraph_format.space_before = Pt(12)
+            p_title4.paragraph_format.space_after  = Pt(0)
+            rt4 = p_title4.add_run(final_title_text)
+            self._set_font(rt4, title_font, title_size, bold=title_bold, all_caps=is_all_caps)
+            self._set_paragraph_border(p_title4,
+                bottom={"val": "double", "sz": 6, "color": "000000", "space": 4})
+
+
+        elif style_choice == 5:
+            # ---------------------------------------------------------------
+            # STYLE 5 (Sample 4):
+            # TOP-LEFT — "CHAPTER" in a white-fill outlined rectangle box
+            # BELOW BOX — Chapter number in a solid black filled box
+            # BELOW    — Centered chapter title
+            #            ───────────── single underline rule
+            # ---------------------------------------------------------------
+            self.tables_to_skip = 2
+
+            label_box_twips = int(0.9 * 1440)   # 0.9-inch wide boxes
+
+            # === TABLE 1: "CHAPTER" label — outlined box, white fill ===
+            chap_tbl5 = self.doc.add_table(rows=1, cols=1)
+            first_p._p.addprevious(chap_tbl5._tbl)
+            chap_tbl5.autofit = False
+            chap_tbl5.allow_autofit = False
+
+            tblPr5a = chap_tbl5._tbl.tblPr
+            tblW5a = OxmlElement('w:tblW')
+            tblW5a.set(qn('w:w'), str(label_box_twips))
+            tblW5a.set(qn('w:type'), 'dxa')
+            tblPr5a.append(tblW5a)
+
+            chap_cell5 = chap_tbl5.cell(0, 0)
+            self._set_cell_border(chap_cell5,
+                top={"val": "single", "sz": 18, "color": "000000"},
+                bottom={"val": "single", "sz": 18, "color": "000000"},
+                left={"val": "single", "sz": 18, "color": "000000"},
+                right={"val": "single", "sz": 18, "color": "000000"})
+
+            tcPr5a = chap_cell5._tc.get_or_add_tcPr()
+            tcMar5a = OxmlElement('w:tcMar')
+            for s5a in ['top', 'bottom', 'left', 'right']:
+                m5a = OxmlElement(f'w:{s5a}')
+                m5a.set(qn('w:w'), '60'); m5a.set(qn('w:type'), 'dxa')
+                tcMar5a.append(m5a)
+            tcPr5a.append(tcMar5a)
+
+            p_chap5 = chap_cell5.paragraphs[0]
+            p_chap5._element.set("custom_heading", "1")
+            p_chap5.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_chap5.paragraph_format.space_after = Pt(0)
+            rc5a = p_chap5.add_run("CHAPTER")
+            self._set_font(rc5a, "Times New Roman", 9, bold=True, all_caps=True)
+            self._set_letter_spacing(rc5a, 2)
+
+            # === TABLE 2: Number in solid dark filled box (hexagon approximation) ===
+            num_tbl5 = self.doc.add_table(rows=1, cols=1)
+            first_p._p.addprevious(num_tbl5._tbl)
+            num_tbl5.autofit = False
+            num_tbl5.allow_autofit = False
+
+            tblPr5b = num_tbl5._tbl.tblPr
+            tblW5b = OxmlElement('w:tblW')
+            tblW5b.set(qn('w:w'), str(label_box_twips))
+            tblW5b.set(qn('w:type'), 'dxa')
+            tblPr5b.append(tblW5b)
+
+            num_cell5 = num_tbl5.cell(0, 0)
+            self._set_cell_shading(num_cell5, "000000")
+            self._set_cell_border(num_cell5,
+                top={"val": "nil"}, bottom={"val": "nil"},
+                left={"val": "nil"}, right={"val": "nil"})
+
+            tcPr5b = num_cell5._tc.get_or_add_tcPr()
+            tcMar5b = OxmlElement('w:tcMar')
+            for s5b in ['top', 'bottom']:
+                m5b = OxmlElement(f'w:{s5b}')
+                m5b.set(qn('w:w'), '80'); m5b.set(qn('w:type'), 'dxa')
+                tcMar5b.append(m5b)
+            tcPr5b.append(tcMar5b)
+
+            p_num5 = num_cell5.paragraphs[0]
+            p_num5._element.set("custom_heading", "1")
+            p_num5.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_num5.paragraph_format.space_after = Pt(0)
+            rn5 = p_num5.add_run(str(chapter_num))
+            self._set_font(rn5, num_font, 22, bold=True, color=RGBColor(255, 255, 255))
+
+            # === CENTERED TITLE with single bottom rule ===
+            p_title5 = first_p.insert_paragraph_before()
+            p_title5._element.set("custom_heading", "1")
+            p_title5.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_title5.paragraph_format.space_before = Pt(18)
+            p_title5.paragraph_format.space_after  = Pt(0)
+            rt5 = p_title5.add_run(final_title_text)
+            self._set_font(rt5, title_font, title_size, bold=title_bold, all_caps=is_all_caps)
+            self._set_paragraph_border(p_title5,
+                bottom={"val": "single", "sz": 8, "color": "000000", "space": 4})
+
+
+        elif style_choice == 6:
+            # ---------------------------------------------------------------
+            # STYLE 6 (Sample 5):
+            # TOP-RIGHT   — Very large chapter number (right-aligned paragraph)
+            # BELOW-RIGHT — Solid black "CHAPTER" banner (right-aligned table)
+            # BELOW       — Very large bold chapter title (left-aligned)
+            #               ──── thin single bottom rule
+            # ---------------------------------------------------------------
+            self.tables_to_skip = 1
+
+            banner_w6_inches = 1.5
+            banner_w6_twips  = int(banner_w6_inches * 1440)
+            indent6_twips    = total_width_twips - banner_w6_twips   # right-edge offset
+
+            # === Large number — right-aligned paragraph ===
+            p_num6 = first_p.insert_paragraph_before()
+            p_num6._element.set("custom_heading", "1")
+            p_num6.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p_num6.paragraph_format.space_before = Pt(0)
+            p_num6.paragraph_format.space_after  = Pt(0)
+            rn6 = p_num6.add_run(str(chapter_num))
+            self._set_font(rn6, num_font, 36, bold=True)
+
+            # === Dark "CHAPTER" banner table — pushed to right via tblInd ===
+            banner_tbl6 = self.doc.add_table(rows=1, cols=1)
+            first_p._p.addprevious(banner_tbl6._tbl)
+            banner_tbl6.autofit = False
+            banner_tbl6.allow_autofit = False
+
+            tblPr6 = banner_tbl6._tbl.tblPr
+            tblW6 = OxmlElement('w:tblW')
+            tblW6.set(qn('w:w'), str(banner_w6_twips))
+            tblW6.set(qn('w:type'), 'dxa')
+            tblPr6.append(tblW6)
+
+            tblInd6 = OxmlElement('w:tblInd')
+            tblInd6.set(qn('w:w'), str(indent6_twips))
+            tblInd6.set(qn('w:type'), 'dxa')
+            tblPr6.append(tblInd6)
+
+            banner_cell6 = banner_tbl6.cell(0, 0)
+            self._set_cell_shading(banner_cell6, "000000")
+            self._set_cell_border(banner_cell6,
+                top={"val": "nil"}, bottom={"val": "nil"},
+                left={"val": "nil"}, right={"val": "nil"})
+
+            tcPr6 = banner_cell6._tc.get_or_add_tcPr()
+            tcMar6 = OxmlElement('w:tcMar')
+            for s6 in ['top', 'bottom']:
+                m6 = OxmlElement(f'w:{s6}')
+                m6.set(qn('w:w'), '80'); m6.set(qn('w:type'), 'dxa')
+                tcMar6.append(m6)
+            tcPr6.append(tcMar6)
+
+            p_banner6 = banner_cell6.paragraphs[0]
+            p_banner6._element.set("custom_heading", "1")
+            p_banner6.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_banner6.paragraph_format.space_after = Pt(0)
+            rb6 = p_banner6.add_run("CHAPTER")
+            self._set_font(rb6, "Times New Roman", 10, bold=True,
+                           all_caps=True, color=RGBColor(255, 255, 255))
+            self._set_letter_spacing(rb6, 2)
+
+            # === Very large title — left-aligned, with thin bottom rule ===
+            p_title6 = first_p.insert_paragraph_before()
+            p_title6._element.set("custom_heading", "1")
+            p_title6.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            p_title6.paragraph_format.space_before = Pt(24)
+            p_title6.paragraph_format.space_after  = Pt(0)
+            rt6 = p_title6.add_run(final_title_text)
+            self._set_font(rt6, title_font, title_size + 4, bold=title_bold, all_caps=is_all_caps)
+            self._set_paragraph_border(p_title6,
+                bottom={"val": "single", "sz": 4, "color": "000000", "space": 6})
+
+
+        elif style_choice == 7:
+            # ---------------------------------------------------------------
+            # STYLE 7 (Sample 6):
+            # TOP-LEFT — "UNIT" in thick all-sides outlined rectangle (white fill)
+            # BELOW    — Very large bold chapter number (left-aligned)
+            # BELOW    — Very large bold chapter title (left-aligned)
+            #            ════════════════ double horizontal rule
+            # ---------------------------------------------------------------
+            self.tables_to_skip = 1
+
+            unit_box_twips = int(0.85 * 1440)   # 0.85-inch wide outlined box
+
+            # === TABLE: "UNIT" label in thick outlined white box ===
+            unit_tbl7 = self.doc.add_table(rows=1, cols=1)
+            first_p._p.addprevious(unit_tbl7._tbl)
+            unit_tbl7.autofit = False
+            unit_tbl7.allow_autofit = False
+
+            tblPr7 = unit_tbl7._tbl.tblPr
+            tblW7 = OxmlElement('w:tblW')
+            tblW7.set(qn('w:w'), str(unit_box_twips))
+            tblW7.set(qn('w:type'), 'dxa')
+            tblPr7.append(tblW7)
+
+            unit_cell7 = unit_tbl7.cell(0, 0)
+            self._set_cell_border(unit_cell7,
+                top={"val": "single", "sz": 18, "color": "000000"},
+                bottom={"val": "single", "sz": 18, "color": "000000"},
+                left={"val": "single", "sz": 18, "color": "000000"},
+                right={"val": "single", "sz": 18, "color": "000000"})
+
+            tcPr7 = unit_cell7._tc.get_or_add_tcPr()
+            tcMar7 = OxmlElement('w:tcMar')
+            for s7 in ['top', 'bottom', 'left', 'right']:
+                m7 = OxmlElement(f'w:{s7}')
+                m7.set(qn('w:w'), '60'); m7.set(qn('w:type'), 'dxa')
+                tcMar7.append(m7)
+            tcPr7.append(tcMar7)
+
+            p_unit7 = unit_cell7.paragraphs[0]
+            p_unit7._element.set("custom_heading", "1")
+            p_unit7.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_unit7.paragraph_format.space_after = Pt(0)
+            ru7 = p_unit7.add_run("UNIT")
+            self._set_font(ru7, "Times New Roman", 9, bold=True, all_caps=True)
+            self._set_letter_spacing(ru7, 2)
+
+            # === Very large number — left-aligned ===
+            p_num7 = first_p.insert_paragraph_before()
+            p_num7._element.set("custom_heading", "1")
+            p_num7.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            p_num7.paragraph_format.space_before = Pt(0)
+            p_num7.paragraph_format.space_after  = Pt(0)
+            rn7 = p_num7.add_run(str(chapter_num))
+            self._set_font(rn7, num_font, num_size + 14, bold=True)
+
+            # === Very large bold title — left-aligned, double bottom rule ===
+            p_title7 = first_p.insert_paragraph_before()
+            p_title7._element.set("custom_heading", "1")
+            p_title7.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            p_title7.paragraph_format.space_before = Pt(4)
+            p_title7.paragraph_format.space_after  = Pt(0)
+            rt7 = p_title7.add_run(final_title_text)
+            self._set_font(rt7, title_font, title_size + 4, bold=title_bold, all_caps=is_all_caps)
+            self._set_paragraph_border(p_title7,
+                bottom={"val": "double", "sz": 12, "color": "000000", "space": 4})
+
+
         first_p.insert_paragraph_before().paragraph_format.space_after = Pt(24)
 
     def apply_paragraph_styling(self, strip_numbers=False):
@@ -2036,6 +2414,3 @@ class DocxFormatter:
 
         self.doc.save(self.output_path)
         print(f"File saved: {self.output_path}")
-
-
-
