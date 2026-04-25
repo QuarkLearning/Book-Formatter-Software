@@ -139,7 +139,8 @@ def convert_docx_to_doc_headless(docx_path: str) -> str:
 
 @app.get("/")
 def read_root(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+    # Pass the request directly, and use keyword arguments to be safe
+    return templates.TemplateResponse(request=request, name="index.html")
 
 @app.post("/process/")
 async def process_doc(
