@@ -588,17 +588,35 @@ class DocxFormatter:
 
 
         elif style_choice == 2:
-            # --- STYLE 2: BANNER (Unchanged) ---
-            self.tables_to_skip = 2
-            banner_width = Inches(1.25)   
-            square_size = Inches(0.55)    
-            gap_size = Pt(2)              
+            # ---------------------------------------------------------------
+            # STYLE 2: REBUILT FROM IMAGE (Sample 5)
+            # DESIGN:
+            # - TOP-RIGHT: Massive Chapter Number
+            # - BELOW NUMBER: Dark Banner with "CHAPTER" (Right Aligned)
+            # - MIDDLE-LEFT: Large Bold Title
+            # - BELOW TITLE: Double Horizontal Line
+            # ---------------------------------------------------------------
             
-            # 1. Top Banner
+            self.tables_to_skip = 1
+            
+            # 1. Very Large Chapter Number (Right Aligned)
+            p_num = first_p.insert_paragraph_before()
+            p_num._element.set("custom_heading", "1")
+            p_num.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p_num.paragraph_format.space_before = Pt(0)
+            p_num.paragraph_format.space_after = Pt(0)
+            
+            run_num = p_num.add_run(str(chapter_num))
+            # Pumping up the size significantly to match the visual scale
+            self._set_font(run_num, num_font, 72, bold=True)
+            
+            # 2. Dark "CHAPTER" Banner (Right Aligned Table)
+            banner_width = Inches(1.75)
             banner_tbl = self.doc.add_table(rows=1, cols=1)
             first_p._p.addprevious(banner_tbl._tbl)
-            banner_tbl.autofit = False; banner_tbl.allow_autofit = False
-            banner_tbl.alignment = WD_TABLE_ALIGNMENT.LEFT
+            banner_tbl.autofit = False
+            banner_tbl.allow_autofit = False
+            banner_tbl.alignment = WD_TABLE_ALIGNMENT.RIGHT # Snaps the table to the right edge
             banner_tbl.columns[0].width = banner_width
 
             tblPr = banner_tbl._tbl.tblPr
@@ -608,71 +626,42 @@ class DocxFormatter:
             tblPr.append(tblW)
 
             cell = banner_tbl.cell(0, 0)
-            self._set_cell_shading(cell, "333333") 
+            self._set_cell_shading(cell, "000000") # Solid Black Fill
+            self._set_cell_border(cell, top={"val": "nil"}, bottom={"val": "nil"}, left={"val": "nil"}, right={"val": "nil"})
+            
             tcPr = cell._tc.get_or_add_tcPr()
             tcMar = OxmlElement('w:tcMar')
             for side in ['top', 'bottom']:
                 el = OxmlElement(f'w:{side}')
-                el.set(qn('w:w'), '80')
-                el.set(qn('w:type'), 'dxa'); tcMar.append(el)
+                el.set(qn('w:w'), '80') # Padding inside the black box
+                el.set(qn('w:type'), 'dxa')
+                tcMar.append(el)
             tcPr.append(tcMar)
-            self._set_cell_border(cell, top={"val": "nil"}, bottom={"val": "nil"}, left={"val": "nil"}, right={"val": "nil"})
             
             p_banner = cell.paragraphs[0]
             p_banner._element.set("custom_heading", "1")
             p_banner.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_banner.paragraph_format.space_after = Pt(0)
+            
             run_banner = p_banner.add_run("CHAPTER")
-            self._set_font(run_banner, "Times New Roman", 10, bold=True, all_caps=True, color=RGBColor(255, 255, 255))
+            # White, Sans-Serif, Spaced text
+            self._set_font(run_banner, "Arial", 12, bold=True, all_caps=True, color=RGBColor(255, 255, 255))
             self._set_letter_spacing(run_banner, 2)
 
-            # 2. Spacer
-            spacer = first_p.insert_paragraph_before()
-            spacer.paragraph_format.space_before = Pt(0)
-            spacer.paragraph_format.space_after = Pt(0)
-            spacer.paragraph_format.line_spacing = gap_size
-            from docx.enum.text import WD_LINE_SPACING
-            spacer.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-
-            # 3. Number Box
-            num_tbl = self.doc.add_table(rows=1, cols=1)
-            first_p._p.addprevious(num_tbl._tbl)
-            num_tbl.autofit = False; num_tbl.allow_autofit = False
-            num_tbl.alignment = WD_TABLE_ALIGNMENT.LEFT
-            num_tbl.columns[0].width = square_size
-
-            tblPr_num = num_tbl._tbl.tblPr
-            tblW_num = OxmlElement('w:tblW')
-            tblW_num.set(qn('w:w'), str(int(square_size.inches * 1440)))
-            tblW_num.set(qn('w:type'), 'dxa')
-            tblPr_num.append(tblW_num)
-            
-            indent_twips = int((banner_width.inches - square_size.inches) / 2 * 1440)
-            tblInd = OxmlElement('w:tblInd')
-            tblInd.set(qn('w:w'), str(indent_twips))
-            tblInd.set(qn('w:type'), 'dxa')
-            tblPr_num.append(tblInd)
-
-            num_cell = num_tbl.cell(0, 0)
-            self._set_cell_border(num_cell, top={"sz": 18, "val": "single"}, bottom={"sz": 18, "val": "single"}, left={"sz": 18, "val": "single"}, right={"sz": 18, "val": "single"})
-            p_num = num_cell.paragraphs[0]
-            p_num._element.set("custom_heading", "1")
-            p_num.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p_num.paragraph_format.space_after = Pt(0)
-            
-            run_num = p_num.add_run(str(chapter_num))
-            self._set_font(run_num, num_font, 24, bold=num_bold) 
-
-            # 4. Title
+            # 3. Main Title (Left Aligned, pushed down)
             p_title = first_p.insert_paragraph_before()
             p_title._element.set("custom_heading", "1")
+            p_title.alignment = WD_ALIGN_PARAGRAPH.LEFT
             
-            p_title.alignment = title_align
-            p_title.paragraph_format.space_before = Pt(24)
+            # 60pt gap visually pushes the title below the right-aligned elements above it
+            p_title.paragraph_format.space_before = Pt(60) 
+            p_title.paragraph_format.space_after = Pt(12)
             
             run_title = p_title.add_run(final_title_text)
-            self._set_font(run_title, title_font, title_size, bold=title_bold, all_caps=is_all_caps)
+            self._set_font(run_title, title_font, title_size + 14, bold=title_bold, all_caps=is_all_caps)
             
-            self._set_paragraph_border(p_title, bottom={"sz": 6, "space": 4})
+            # 4. Double Rule Underneath Title
+            self._set_paragraph_border(p_title, bottom={"val": "double", "sz": 12, "color": "000000", "space": 16})
 
 
         elif style_choice == 3:
