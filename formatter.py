@@ -485,14 +485,31 @@ class DocxFormatter:
 
         self.chapter_num = str(chapter_num)
         
-        # === 1. DYNAMIC PAGE MATH ===
-        section = self.doc.sections[0]
-        page_width_emu = section.page_width
-        # Calculate exactly how much space exists between margins
-        available_width_emu = page_width_emu - section.left_margin - section.right_margin
+        # === 1. DYNAMIC PAGE MATH (PREDICTIVE CONFIG FIX) ===
+        # RESTORED: We must define 'section' so the headers can be hidden below!
+        section = self.doc.sections[0] 
+
+        layout_cfg = self.config.get("layout", {})
+        layout_type = layout_cfg.get("type", "crown").lower()
+
+        # Predict the final page size based on what the frontend requested
+        if layout_type == "demi":
+            target_width = 5.5
+            target_margin = 0.75
+        elif layout_type == "custom":
+            target_width = layout_cfg.get("custom_width", 7.25)
+            target_margin = layout_cfg.get("custom_margin", 0.833) 
+        else: # Default Crown
+            target_width = 7.25
+            target_margin = 0.833
+
+        # Calculate exact printable area in inches, then convert to XML Twips
+        available_width_inches = target_width - (target_margin * 2)
+        total_width_twips = int(available_width_inches * 1440)
         
-        # XML Units (Twips)
-        total_width_twips = int(available_width_emu / 635)
+        # RESTORED: Required for column math in Style 3 (emu = twips * 635)
+        available_width_emu = int(total_width_twips * 635) 
+        # ====================================================
 
         # Hide Header/Folio on First Page
         section.different_first_page_header_footer = True
@@ -589,17 +606,31 @@ class DocxFormatter:
 
         elif style_choice == 2:
             # ---------------------------------------------------------------
-            # STYLE 2: REBUILT FROM IMAGE (Sample 5)
+            # STYLE 2: BULLETPROOF RIGHT-ALIGNED (Services Marketing Sample)
             # DESIGN:
             # - TOP-RIGHT: Massive Chapter Number
-            # - BELOW NUMBER: Dark Banner with "CHAPTER" (Right Aligned)
+            # - BELOW NUMBER: Dark Banner with "CHAPTER" (Forced Right)
             # - MIDDLE-LEFT: Large Bold Title
-            # - BELOW TITLE: Double Horizontal Line
+            # - BELOW TITLE: Thick Horizontal Line
             # ---------------------------------------------------------------
             
             self.tables_to_skip = 1
+
+            # === THE FIX: EXPLICIT INDENTATION MATH ===
+            # Calculate exact printable area in twips
+            section = self.doc.sections[0]
+            available_width_emu = section.page_width - section.left_margin - section.right_margin
+            total_width_twips = int(available_width_emu / 635)
             
-            # 1. Very Large Chapter Number (Right Aligned)
+            # Set Banner Width
+            banner_width_inches = 1.75
+            banner_width_twips = int(banner_width_inches * 1440)
+            
+            # Calculate the exact gap needed on the left to push the table to the right
+            right_indent_twips = total_width_twips - banner_width_twips
+            # ===========================================
+
+            # --- 1. NUMBER: Massive, Right-Aligned ---
             p_num = first_p.insert_paragraph_before()
             p_num._element.set("custom_heading", "1")
             p_num.alignment = WD_ALIGN_PARAGRAPH.RIGHT
@@ -607,33 +638,37 @@ class DocxFormatter:
             p_num.paragraph_format.space_after = Pt(0)
             
             run_num = p_num.add_run(str(chapter_num))
-            # Pumping up the size significantly to match the visual scale
-            self._set_font(run_num, num_font, 72, bold=True)
+            self._set_font(run_num, num_font, 85, bold=True) 
             
-            # 2. Dark "CHAPTER" Banner (Right Aligned Table)
-            banner_width = Inches(1.75)
+            # --- 2. BANNER: Dark Box, Forced to the Right ---
             banner_tbl = self.doc.add_table(rows=1, cols=1)
             first_p._p.addprevious(banner_tbl._tbl)
             banner_tbl.autofit = False
             banner_tbl.allow_autofit = False
-            banner_tbl.alignment = WD_TABLE_ALIGNMENT.RIGHT # Snaps the table to the right edge
-            banner_tbl.columns[0].width = banner_width
 
             tblPr = banner_tbl._tbl.tblPr
+            
+            # Apply Width
             tblW = OxmlElement('w:tblW')
-            tblW.set(qn('w:w'), str(int(banner_width.inches * 1440)))
+            tblW.set(qn('w:w'), str(banner_width_twips))
             tblW.set(qn('w:type'), 'dxa')
             tblPr.append(tblW)
+            
+            # Apply Bulletproof Indentation (Forces it right)
+            tblInd = OxmlElement('w:tblInd')
+            tblInd.set(qn('w:w'), str(right_indent_twips))
+            tblInd.set(qn('w:type'), 'dxa')
+            tblPr.append(tblInd)
 
             cell = banner_tbl.cell(0, 0)
-            self._set_cell_shading(cell, "000000") # Solid Black Fill
+            self._set_cell_shading(cell, "111111") # Deep black
             self._set_cell_border(cell, top={"val": "nil"}, bottom={"val": "nil"}, left={"val": "nil"}, right={"val": "nil"})
             
             tcPr = cell._tc.get_or_add_tcPr()
             tcMar = OxmlElement('w:tcMar')
             for side in ['top', 'bottom']:
                 el = OxmlElement(f'w:{side}')
-                el.set(qn('w:w'), '80') # Padding inside the black box
+                el.set(qn('w:w'), '50') 
                 el.set(qn('w:type'), 'dxa')
                 tcMar.append(el)
             tcPr.append(tcMar)
@@ -644,24 +679,23 @@ class DocxFormatter:
             p_banner.paragraph_format.space_after = Pt(0)
             
             run_banner = p_banner.add_run("CHAPTER")
-            # White, Sans-Serif, Spaced text
-            self._set_font(run_banner, "Arial", 12, bold=True, all_caps=True, color=RGBColor(255, 255, 255))
-            self._set_letter_spacing(run_banner, 2)
+            self._set_font(run_banner, "Arial", 14, bold=True, all_caps=True, color=RGBColor(255, 255, 255))
+            self._set_letter_spacing(run_banner, 1.5)
 
-            # 3. Main Title (Left Aligned, pushed down)
+            # --- 3. TITLE: Left-Aligned, Pushed Down ---
             p_title = first_p.insert_paragraph_before()
             p_title._element.set("custom_heading", "1")
             p_title.alignment = WD_ALIGN_PARAGRAPH.LEFT
             
-            # 60pt gap visually pushes the title below the right-aligned elements above it
-            p_title.paragraph_format.space_before = Pt(60) 
-            p_title.paragraph_format.space_after = Pt(12)
+            # Drops the title down the page to clear the right-aligned header
+            p_title.paragraph_format.space_before = Pt(54) 
+            p_title.paragraph_format.space_after = Pt(16)
             
             run_title = p_title.add_run(final_title_text)
-            self._set_font(run_title, title_font, title_size + 14, bold=title_bold, all_caps=is_all_caps)
+            self._set_font(run_title, title_font, title_size + 18, bold=title_bold, all_caps=is_all_caps)
             
-            # 4. Double Rule Underneath Title
-            self._set_paragraph_border(p_title, bottom={"val": "double", "sz": 12, "color": "000000", "space": 16})
+            # --- 4. SEPARATOR: Thick Rule ---
+            self._set_paragraph_border(p_title, bottom={"val": "single", "sz": 18, "color": "000000", "space": 8})
 
 
         elif style_choice == 3:
@@ -1064,23 +1098,72 @@ class DocxFormatter:
 
         in_mcq_zone = False
 
+        # --- NEW & IMPROVED EMPTY-HEADING GUARD (Distance-Proof) ---
+        def is_true_heading(para_index, doc_paras):
+            nxt = doc_paras[para_index]._element.getnext()
+            while nxt is not None and not nxt.tag.endswith('p') and not nxt.tag.endswith('tbl'):
+                nxt = nxt.getnext()
+            if nxt is not None and nxt.tag.endswith('tbl'): return True
+            
+            # 1. Gather the next 3 NON-BLANK paragraphs (Skips page breaks & empty space)
+            next_non_blank = []
+            for j in range(para_index + 1, len(doc_paras)):
+                text = doc_paras[j].text.strip()
+                if text:
+                    next_non_blank.append(text)
+                if len(next_non_blank) >= 3:
+                    break
+            
+            # 2. If no text follows, it's safe to format (end of doc)
+            if not next_non_blank:
+                return True
+                
+            lines_checked = 0
+            for text in next_non_blank:
+                word_count = len(text.split())
+                
+                # Indicators of body text/content
+                has_content = word_count >= 10 or text.endswith(('.', '?', '!', ':'))
+                
+                # THE FIX: Check if the text is short and unpunctuated
+                if not has_content:
+                    clean_next = re.sub(r'[0-9\.\s\:]', '', text.lower())
+                    is_next_allowed = any(clean_next.startswith(k.replace(" ", "")) for k in allowed_headings)
+                    
+                    # Detects numbered headings (1.1) AND Chapter/Unit markers (CHAPTER 1)
+                    is_next_numbered = bool(re.match(r'^((?:(?:\d+(?:\.\d+)*)|(?:[IVX]+)|(?:UNIT|PART|SECTION|CHAPTER)\s+\d+)[\.:]?)(?:\s+|$)', text, re.IGNORECASE))
+                    
+                    # If the very next non-blank line is ANOTHER heading, our candidate is empty! (TOC Item)
+                    if is_next_allowed or is_next_numbered:
+                        return False
+
+                lines_checked += 1
+                if has_content or bool(re.match(r'^[\-\•\*\u2022]', text)):
+                    return True # Found real content!
+            
+            if lines_checked >= 2: return False # It's a TOC/List block
+            return True
+
         # --- ALLOWED HEADINGS LIST (Strict Matches) ---
         allowed_headings = ( 
+            "contents", "syllabus", "outline", "table of contents", # <--- ADD THESE
             "multiple choice question", "multiple choice questions",
+            # ... keep the rest of your list ...
             "review question", "review questions",
             "further reading", "further readings",
             "short answer", "short answers", "short answer questions",
             "long answer", "long answers", "long answer questions",
             "bibliography", "references", "works cited",
             "discussion question", "discussion questions",
-            "summary", "conclusion", "introduction",
+            "summary", "conclusion",
             "key terms", "glossary", "student activities", "activities", "caselets"
         )
 
         # --- STATE TRACKER ---
         previous_was_long_paragraph = False 
         
-        for para in list(self.doc.paragraphs):
+        doc_paragraphs = list(self.doc.paragraphs)
+        for i, para in enumerate(doc_paragraphs):
             # Guards
             if para._element.getparent().tag.endswith('tc'): continue
 
@@ -1133,10 +1216,10 @@ class DocxFormatter:
             
             is_heading = False
             heading_level = 0 
+            is_center_heading = False # NEW: Tracks if this heading should be centered
             is_bold = any(run.bold for run in para.runs)
 
             # PRIORITY 1: ALLOWED TITLES (Strict Match)
-            # Only triggers if the paragraph IS the title (or very close), not just contains it.
             clean_check = re.sub(r'[0-9\.\s\:]', '', text_lower) # remove nums, dots, spaces, colons
             
             # Check exact matches against allowed list
@@ -1144,73 +1227,89 @@ class DocxFormatter:
                 k_clean = k.replace(" ", "")
                 # Match if text IS the keyword (e.g. "Summary") 
                 # OR starts with it (e.g. "Summary:") AND is short (< 40 chars)
-                if clean_check == k_clean:
-                    is_heading = True; heading_level = 1; break
-                elif clean_check.startswith(k_clean) and len(text) < len(k) + 10:
-                    is_heading = True; heading_level = 1; break
+                if clean_check == k_clean or (clean_check.startswith(k_clean) and len(text) < len(k) + 10):
+                    is_heading = True
+                    heading_level = 1
+                    
+                    # NEW: If it's a special end-of-chapter heading and DOES NOT have a section number (like 1.1), center it.
+                    if not re.match(r'^((?:(?:\d+(?:\.\d+)*)|(?:[IVX]+)|(?:UNIT|PART|SECTION)\s+\d+)[\.:]?)\s+', text, re.IGNORECASE):
+                        is_center_heading = True
+                    break
 
             # PRIORITY 2: NUMBERED SYSTEMS (1.2, 1.2.1)
             # Regex enforces: Start of line -> Number -> Dot/Space -> Text
             if not is_heading and len(text) < 120 and not re.search(r'[+=]', text):
-                # Captures "1." or "1.2" or "Unit 1"
                 heading_regex = r'^((?:(?:\d+(?:\.\d+)*)|(?:[IVX]+)|(?:UNIT|PART|SECTION)\s+\d+)[\.:]?)\s+(.*)'
                 match = re.match(heading_regex, text, re.IGNORECASE)
                 
                 # STRICTER CHECK: Must look like a header (not a list item like "1)")
-                # We exclude lines ending in punctuation unless it's obviously a title
-                if match:
-                    # Exclude labels ending in colon (e.g. "Figure 1:")
-                    if not text.strip().endswith(':'): 
-                        is_heading = True
-                        number_part = match.group(1).strip()
-                        
-                        clean_num = number_part[:-1] if number_part.endswith('.') else number_part
-                        dot_count = clean_num.count('.')
-                        
-                        if dot_count == 0: heading_level = 1
-                        elif dot_count == 1: heading_level = 1
-                        elif dot_count >= 2: heading_level = 2
-                        else: heading_level = 3
-
-            # --- REMOVED PRIORITY 3 (Visual Formatting) ---
-            # We no longer detect headings based on "Bold" alone. 
-            # This fixes the issue with "THE PLATFORM CONTINUOUSLY..." becoming a heading.
+                if match and not text.strip().endswith(':'): 
+                    is_heading = True
+                    number_part = match.group(1).strip()
+                    
+                    clean_num = number_part[:-1] if number_part.endswith('.') else number_part
+                    dot_count = clean_num.count('.')
+                    
+                    if dot_count == 0: heading_level = 1
+                    elif dot_count == 1: heading_level = 1
+                    elif dot_count >= 2: heading_level = 2
+                    else: heading_level = 3
 
             # --- GUARDS ---
             if is_heading:
                 forbidden_prefixes = ('table', 'fig', 'chart', 'figure', 'diagram', 'image', 'answer', 'ans')
                 if any(text_lower.startswith(x) for x in forbidden_prefixes): is_heading = False
-                # Double check length - real headings are rarely > 2 lines
                 if len(text) > 150: is_heading = False
+
+            # --- NEW: GLOBAL TOC GUARD ---
+            if is_heading:
+                super_headers = ['contents', 'tableofcontents', 'syllabus', 'outline']
+                if clean_check not in super_headers:
+                    if not is_true_heading(i, list(self.doc.paragraphs)):
+                        is_heading = False # Reject heading status, it's just a TOC item!
+
+            # --- 3. APPLY TYPOGRAPHY (DYNAMIC) ---
 
             # --- 3. APPLY TYPOGRAPHY (DYNAMIC) ---
             if is_heading:
                 para._element.set("custom_heading", "1")
 
                 match_regex = re.compile(r'^((?:(?:\d+(?:\.\d+)*)|(?:[IVX]+)|(?:UNIT|PART|SECTION)\s+\d+)[\.:]?)\s+(.*)', re.IGNORECASE)
-                
-                # --- UPDATED: REMOVED HANGING INDENT LOGIC ---
                 match = match_regex.match(text)
+                has_auto_number = bool(para._element.xpath('./w:pPr/w:numPr'))
                 
                 if strip_numbers and match:
-                    # Option A: Remove Number completely
                     para.text = match.group(2).strip()
-                elif match:
-                    # Option B: Keep Number, but remove Hanging Indent/Tab gap
-                    number_part = match.group(1).strip()
-                    text_body = match.group(2).strip()
-                    
-                    # 1. Use SPACE instead of TAB
-                    para.text = f"{number_part} {text_body}"
-                    
-                    # 2. Force ZERO Indentation (Flush Left)
                     para.paragraph_format.left_indent = Pt(0)
                     para.paragraph_format.first_line_indent = Pt(0)
                     para.paragraph_format.tab_stops.clear_all()
+                    
+                elif match:
+                    # CASE 1: MANUAL TEXT NUMBERS with M-SPACE (\u2003)
+                    number_part = match.group(1).strip()
+                    text_body = match.group(2).strip()
+                    
+                    para.text = f"{number_part}\u2003{text_body}"
+                    
+                    # Dynamic hanging indent based on M-space width
+                    indent_inches = (len(number_part) * 0.08) + 0.16
+                    
+                    para.paragraph_format.left_indent = Inches(indent_inches)
+                    para.paragraph_format.first_line_indent = Inches(-indent_inches)
+                    para.paragraph_format.tab_stops.clear_all()
+                    
+                elif has_auto_number:
+                    # CASE 2: WORD AUTO-NUMBERING SYSTEM
+                    para.paragraph_format.left_indent = Inches(0.5)
+                    para.paragraph_format.first_line_indent = Inches(-0.5)
+                    para.paragraph_format.tab_stops.clear_all()
+                    para.paragraph_format.tab_stops.add_tab_stop(Inches(0.5))
+                    
                 else:
-                    # Standard Heading (No number detected)
+                    # Standard Heading (No numbers)
                     para.paragraph_format.left_indent = Pt(0)
                     para.paragraph_format.first_line_indent = Pt(0)
+                    para.paragraph_format.tab_stops.clear_all()
 
                 # Apply Font Styles
                 h_cfg = get_h_cfg(heading_level)
@@ -1218,11 +1317,14 @@ class DocxFormatter:
                 h_size = h_cfg.get("size", 12)
                 h_bold = h_cfg.get("bold", True)
                 h_case = h_cfg.get("case", "TITLE").upper()
-
                 user_italic = h_cfg.get("italic", False)
 
-                if heading_level < 3:
+                # === THE ALIGNMENT FIX ===
+                if is_center_heading:
+                    para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                elif heading_level < 3:
                     para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                # =========================
                 
                 para.paragraph_format.keep_with_next = True
                 
@@ -1241,7 +1343,7 @@ class DocxFormatter:
                     elif h_case == "LOWER": run.font.all_caps = False; run.text = run.text.lower()
                     else: run.font.all_caps = False
 
-                previous_was_long_paragraph = False 
+                previous_was_long_paragraph = False
 
             else:
                 # BODY / LIST / CAPTION / LABEL
@@ -1324,9 +1426,24 @@ class DocxFormatter:
                     if word_count > 30: previous_was_long_paragraph = True
                     else: previous_was_long_paragraph = False
 
-            # Global Spacing
+            # =========================================================
+            # GLOBAL SPACING & PAGINATION CONTROLS (End of Loop)
+            # =========================================================
             para.paragraph_format.space_before = Pt(sb_val) 
             para.paragraph_format.space_after = Pt(sa_val)
+            
+            # 1. WIDOW & ORPHAN CONTROL (All Paragraphs)
+            # Prevents single lines from being stranded at the top/bottom of a page
+            para.paragraph_format.widow_control = True
+
+            if is_heading:
+                # 2. KEEP WITH NEXT (Headings Only)
+                # Glues the heading to the first paragraph of the text below it
+                para.paragraph_format.keep_with_next = True
+                
+                # 3. KEEP LINES TOGETHER (Headings Only)
+                # Prevents a multi-line heading from splitting across two pages
+                para.paragraph_format.keep_lines_together = True
     
     
 
@@ -1830,7 +1947,7 @@ class DocxFormatter:
 
 
     def process_boxed_sections(self):
-        print("Boxing 'Chapter Objectives' (Heading Style + Bullets)...")
+        print("Boxing 'Chapter Objectives' (Tight Title Box, Floating Gap, Custom Bullets)...")
         
         # --- CONFIGURATION (Inheritance) ---
         fonts_cfg = self.config.get("fonts", {})
@@ -1860,53 +1977,120 @@ class DocxFormatter:
             # Check if this paragraph is a Target Title
             if box_titles.search(text) and len(text) < 100:
                 
-                # 1. CREATE TABLE
-                table = self.doc.add_table(rows=1, cols=1)
-                table.autofit = False
-                table.allow_autofit = False
+                # ==========================================
+                # 1. CREATE TITLE BOX (Shrink-to-fit with tight padding)
+                # ==========================================
+                title_table = self.doc.add_table(rows=1, cols=1)
+                para._p.addprevious(title_table._tbl)
                 
-                # Insert table *before* the title
-                para._p.addprevious(table._tbl)
+                title_table.alignment = WD_TABLE_ALIGNMENT.CENTER
+                title_table.autofit = True
                 
-                cell = table.cell(0, 0)
-                # Apply Borders
+                tblPr_title = title_table._tbl.tblPr
+                
+                # Force Layout Mode to AutoFit
+                tblLayout = OxmlElement('w:tblLayout')
+                tblLayout.set(qn('w:type'), 'autofit')
+                tblPr_title.append(tblLayout)
+                
+                # Force Table Width to Auto
+                tblW_title = OxmlElement('w:tblW')
+                tblW_title.set(qn('w:w'), '0')
+                tblW_title.set(qn('w:type'), 'auto')
+                tblPr_title.append(tblW_title)
+                
+                title_cell = title_table.cell(0, 0)
+                tcPr_title = title_cell._tc.get_or_add_tcPr()
+                
+                # Force Cell Width to Auto
+                tcW_title = OxmlElement('w:tcW')
+                tcW_title.set(qn('w:w'), '0')
+                tcW_title.set(qn('w:type'), 'auto')
+                tcPr_title.append(tcW_title)
+                
+                # Apply Thick Borders (sz: 24 = 3pt border)
                 if hasattr(self, '_set_cell_border'):
-                    self._set_cell_border(cell, top={"sz": 12, "val": "single"}, 
-                                                bottom={"sz": 12, "val": "single"}, 
-                                                left={"sz": 12, "val": "single"}, 
-                                                right={"sz": 12, "val": "single"})
+                    self._set_cell_border(title_cell, 
+                                          top={"sz": 24, "val": "single"}, 
+                                          bottom={"sz": 24, "val": "single"}, 
+                                          left={"sz": 24, "val": "single"}, 
+                                          right={"sz": 24, "val": "single"})
                 
-                # 2. MOVE TITLE INSIDE & FORMAT AS HEADING (Heading 1 Style)
-                p_title = cell.paragraphs[0]
-                p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                # === FIX 1: TIGHTER PADDING FOR TITLE BOX ===
+                tcMar_title = OxmlElement('w:tcMar')
+                for side in ['top', 'bottom']:
+                    el = OxmlElement(f'w:{side}')
+                    el.set(qn('w:w'), '120') # Standard top/bottom padding
+                    el.set(qn('w:type'), 'dxa')
+                    tcMar_title.append(el)
+                for side in ['left', 'right']:
+                    el = OxmlElement(f'w:{side}')
+                    # Dropped to 150 to keep the box tight against the text!
+                    el.set(qn('w:w'), '150') 
+                    el.set(qn('w:type'), 'dxa')
+                    tcMar_title.append(el)
+                tcPr_title.append(tcMar_title)
 
-                # === THE FIX: Add Vertical Gap Here ===
-                # Pt(12) = 1 line. Pt(24) = Double line gap. Adjust as needed.
-                p_title.paragraph_format.space_after = Pt(12)
-                
-                # === FIX 1: Apply Heading 1 Style Object ===
-                p_title.style = 'Heading 1' 
-                p_title.text = "" # Clear existing
+                p_title = title_cell.paragraphs[0]
+                p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_title.paragraph_format.space_before = Pt(0)
+                p_title.paragraph_format.space_after = Pt(0)
                 
                 # Handle Text Case
                 final_title = text
-                if title_case == "UPPER":
-                    final_title = text.upper()
-                elif title_case == "LOWER":
-                    final_title = text.lower()
-                elif title_case == "TITLE":
-                    final_title = self.smart_title_case(text)
+                if title_case == "UPPER": final_title = text.upper()
+                elif title_case == "LOWER": final_title = text.lower()
+                elif title_case == "TITLE": final_title = self.smart_title_case(text)
 
-                run = p_title.add_run(final_title)
+                run_title = p_title.add_run(final_title)
+                run_title.bold = title_bold
+                run_title.font.name = title_name
+                run_title.font.size = Pt(title_size)
+                run_title.font.color.rgb = RGBColor(0, 0, 0)
+                run_title.font.all_caps = (title_case == "UPPER")
+
+                # ==========================================
+                # === FIX 2: THE FLOATING GAP (Kept the same) ===
+                # ==========================================
+                from docx.enum.text import WD_LINE_SPACING
+                gap_p = self.doc.add_paragraph()
+                title_table._tbl.addnext(gap_p._p)
+                gap_p.paragraph_format.space_before = Pt(0)
+                gap_p.paragraph_format.space_after = Pt(0)
+                gap_p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+                gap_p.paragraph_format.line_spacing = Pt(4) # 4pt visual gap between boxes
                 
-                # Apply Heading 1 Font Settings
-                run.bold = title_bold
-                run.font.name = title_name
-                run.font.size = Pt(title_size)
-                run.font.color.rgb = RGBColor(0, 0, 0)
-                run.font.all_caps = (title_case == "UPPER")
+                # ==========================================
+                # 2. CREATE CONTENT BOX (Full Width)
+                # ==========================================
+                content_table = self.doc.add_table(rows=1, cols=1)
                 
-                # Remove original title from page
+                # Insert it AFTER the gap we just created
+                gap_p._p.addnext(content_table._tbl)
+                
+                content_table.autofit = False
+                content_table.allow_autofit = False
+                
+                content_cell = content_table.cell(0, 0)
+                # Apply Normal/Thin Borders
+                if hasattr(self, '_set_cell_border'):
+                    self._set_cell_border(content_cell, 
+                                          top={"sz": 12, "val": "single"}, 
+                                          bottom={"sz": 12, "val": "single"}, 
+                                          left={"sz": 12, "val": "single"}, 
+                                          right={"sz": 12, "val": "single"})
+                
+                # Padding inside content box
+                tcPr_content = content_cell._tc.get_or_add_tcPr()
+                tcMar_content = OxmlElement('w:tcMar')
+                for side in ['top', 'bottom', 'left', 'right']:
+                    el = OxmlElement(f'w:{side}')
+                    el.set(qn('w:w'), '120')
+                    el.set(qn('w:type'), 'dxa')
+                    tcMar_content.append(el)
+                tcPr_content.append(tcMar_content)
+
+                # Remove original title paragraph from page
                 para._element.getparent().remove(para._element)
                 
                 # 3. MOVE CONTENT INSIDE
@@ -1920,48 +2104,27 @@ class DocxFormatter:
                     if is_stop: break
                     
                     if next_text:
-                        # Add paragraph to box
-                        new_p = cell.add_paragraph()
-                        # FIX: Force Left Alignment for list items
+                        # Prevent blank first line in cell
+                        if len(content_cell.paragraphs) == 1 and not content_cell.paragraphs[0].text:
+                            new_p = content_cell.paragraphs[0]
+                        else:
+                            new_p = content_cell.add_paragraph()
+                            
                         new_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
                         
-                        # ... inside your loop ...
-
-                        # === SAFE BULLET POINTS WITH PERFECT ALIGNMENT ===
-                        try:
-                            new_p.style = 'List Bullet'
-                            
-                            # 1. Indentation
-                            new_p.paragraph_format.left_indent = Inches(0.5)
-                            new_p.paragraph_format.first_line_indent = Inches(-0.25)
-                            
-                            # 2. Tab Stop (Critical for alignment)
-                            new_p.paragraph_format.tab_stops.clear_all()
-                            new_p.paragraph_format.tab_stops.add_tab_stop(Inches(0.5))
-                            
-                            run_content = new_p.add_run(next_text)
-                            
-                        except KeyError:
-                            # === THE FIX IS HERE ===
-                            # Use "\t" (Tab) instead of " " (Space)
-                            run_content = new_p.add_run("•\t" + next_text)
-                            
-                            new_p.paragraph_format.left_indent = Inches(0.5)
-                            new_p.paragraph_format.first_line_indent = Inches(-0.25)
-                            
-                            new_p.paragraph_format.tab_stops.clear_all()
-                            new_p.paragraph_format.tab_stops.add_tab_stop(Inches(0.5))
+                        # === FIX 3: CUSTOM DIAMOND BULLET (♦) (Kept the same) ===
+                        new_p.paragraph_format.left_indent = Inches(0.5)
+                        new_p.paragraph_format.first_line_indent = Inches(-0.25)
+                        new_p.paragraph_format.tab_stops.clear_all()
+                        new_p.paragraph_format.tab_stops.add_tab_stop(Inches(0.5))
                         
-                        # === APPLY BODY FONT TO CONTENT ===
+                        run_content = new_p.add_run("♦\t" + next_text)
+                        
                         run_content.font.name = body_name
                         run_content.font.size = Pt(body_size)
                         run_content.font.color.rgb = RGBColor(0, 0, 0)
-                        
-                        # === FIX 2: EXPLICITLY DISABLE BOLD ===
-                        # This prevents the content from inheriting 'Bold' from the title or previous runs
                         run_content.bold = False
                         run_content.italic = False
-                        # ==================================
 
                     # Remove original paragraph
                     p_element = next_para._element
@@ -1969,222 +2132,16 @@ class DocxFormatter:
                     
                     j += 1
 
-                # === ADD THE GAP HERE ===
-                # This code runs once after all bullets are moved into the box
+                # Spacer below the whole stacked structure
                 spacer = self.doc.add_paragraph()
-                
-                # Move the spacer to just after the table
-                table._tbl.addnext(spacer._p)
-                
-                # Set the height of the gap
-                # Pt(12) is roughly one standard line of space. 
-                # Increase this number if you want a larger gap.
+                content_table._tbl.addnext(spacer._p)
                 spacer.paragraph_format.space_before = Pt(12)
                 spacer.paragraph_format.line_spacing = Pt(1) 
-                # ========================
                 
                 i = j 
             else:
                 i += 1
-    def process_mcq_sections(self):
-        print("--- Refactoring MCQs: Perfected Answer Key & Formatting ---")
-        
-        # --- CONFIGURATION (Inheritance) ---
-        fonts_cfg = self.config.get("fonts", {})
-        
-        # 1. Answer Key Title -> Inherits Heading 1
-        h1_cfg = fonts_cfg.get("heading1", {})
-        title_font = h1_cfg.get("name", "Univers 47 CondensedLight")
-        title_size = h1_cfg.get("size", 12)
-        title_bold = h1_cfg.get("bold", True)
-        title_case = h1_cfg.get("case", "UPPER").upper()
-        
-        # 2. Answer Body -> Inherits Body Text
-        body_cfg = fonts_cfg.get("body", {})
-        body_font = body_cfg.get("name", "Times New Roman")
-        body_size = body_cfg.get("size", 11)
-        # -----------------------------------
-
-        # 1. SETUP PATTERNS
-        # MAIN REGEX (Finds the line in the doc):
-        # Strict logic: Must be followed by a letter (a-d)
-        answer_pattern = re.compile(r'([\n\r\t\v\s]*(?:Answer|Ans|Key)[:\-\s\.]*[a-d][\)\.].*$)', re.IGNORECASE | re.DOTALL)
-        
-        # KEY CLEANUP REGEX (Fixes the "wer" bug):
-        # We put "Answer" BEFORE "Ans" so it matches the full word first.
-        prefix_strip = re.compile(r'^(?:Answer|Ans|Key)[:\-\s\.]*', re.IGNORECASE)
-        
-        # 2. FIND START
-        start_index = -1
-        header_regex = re.compile(r'(Multiple Choice|MCQ)', re.IGNORECASE)
-        
-        for i, p in enumerate(self.doc.paragraphs):
-            if header_regex.search(p.text) and len(p.text) < 100:
-                start_index = i
-                break
-        
-        if start_index == -1: return
-
-        # 3. SCAN & TRACK
-        collected_answers = []
-        last_answer_index = -1
-        hard_stop_regex = re.compile(r'^(Chapter|Unit|PART)\b', re.IGNORECASE)
-
-        for i in range(start_index + 1, len(self.doc.paragraphs)):
-            p = self.doc.paragraphs[i]
-            
-            # Safety Break (Stop at next Chapter)
-            if p.style.name.startswith('Heading 1') and hard_stop_regex.match(p.text.strip()):
-                break
-
-            match = answer_pattern.search(p.text)
-            if match:
-                # A. Capture and Clean for Key
-                raw_ans = match.group(1).strip()
-                flat_ans = re.sub(r'[\n\r\t\v]+', ' ', raw_ans).strip()
-                
-                # --- THE FIX IS HERE ---
-                # This now removes "Answer:" or "Ans." correctly
-                final_ans = prefix_strip.sub('', flat_ans).strip()
-                collected_answers.append(final_ans)
-                
-                # B. Remove from Document (Preserving Bold)
-                self._surgical_strip(p, match)
-                last_answer_index = i
-
-        # 4. INSERT KEY
-        if collected_answers and last_answer_index != -1:
-            insert_target_idx = last_answer_index + 1
-            
-            # Helper to insert paragraphs safely
-            def add_p(txt=""):
-                if insert_target_idx < len(self.doc.paragraphs):
-                    p = self.doc.paragraphs[insert_target_idx].insert_paragraph_before(txt)
-                else:
-                    p = self.doc.add_paragraph(txt)
-                return p
-
-            # =================================================================
-            # FIX: REVERSE INSERTION ORDER (Stacking Effect)
-            # To get [Spacer -> Title -> Body], we insert: Body -> Title -> Spacer
-            # =================================================================
-
-            # --- STEP A: INSERT BODY (Bottom of the stack) ---
-            p_body = add_p("") # Start empty to add styled runs
-            p_body.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            
-            for k, ans in enumerate(collected_answers):
-                # 1. Add Separator (if not first item)
-                if k > 0:
-                    r_sep = p_body.add_run(",  ")
-                    r_sep.font.name = body_font
-                    r_sep.font.size = Pt(body_size)
-                    r_sep.bold = False
-                
-                # 2. Add Label (BOLD) -> "Q1:"
-                r_lbl = p_body.add_run(f"{k+1}.")
-                r_lbl.font.name = body_font
-                r_lbl.font.size = Pt(body_size)
-                r_lbl.bold = True  # <--- BOLD APPLIED HERE
-                r_lbl.font.color.rgb = RGBColor(0, 0, 0)
-
-                # 3. Add Answer (NORMAL) -> " a"
-                r_ans = p_body.add_run(f" {ans}")
-                r_ans.font.name = body_font
-                r_ans.font.size = Pt(body_size)
-                r_ans.bold = False # <--- NORMAL APPLIED HERE
-                r_ans.font.color.rgb = RGBColor(0, 0, 0)
-
-            # --- STEP B: INSERT TITLE (Pushes Body down) ---
-            p_title = add_p("ANSWER KEY")
-            p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            
-            for run in p_title.runs:
-                run.font.name = title_font
-                run.font.size = Pt(title_size)
-                run.bold = title_bold
-                run.font.color.rgb = RGBColor(0, 0, 0)
-                run.font.all_caps = (title_case == "UPPER")
-
-            # --- STEP C: INSERT SPACER (Pushes Title down) ---
-            # This ends up at the visual top
-            sp = add_p("")
-            sp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-
-        # --- STEP 5: ROBUST DOUBLE COLUMN FORMATTING (FORCED) ---
-        # We use a "Buffer" strategy to handle blank lines between options
-        option_buffer = [] 
-        
-        # 1. Regex to catch options. Matches: "a)", "A.", "(a)", "1."
-        # Matches start of line only.
-        opt_re = re.compile(r'^[\(]?[a-dA-D1-4][\.\)]\s+')
-
-        # 2. Iterate ONLY through the MCQ zone (start -> Answer Key)
-        # Create a snapshot so we can modify the document safely
-        scan_paras = list(self.doc.paragraphs)[start_index:last_answer_index]
-
-        for p in scan_paras:
-            text = p.text.strip()
-            if not text: continue # Skip blank lines safely!
-
-            # Check if this paragraph is an option
-            if opt_re.match(text):
-                option_buffer.append(p)
-                
-                # TRIGGER: We found 4 options! Process them immediately.
-                if len(option_buffer) == 4:
-                    print("Formatting Double Column Table (Forced)...")
-                    
-                    # --- REMOVED LENGTH CHECK to force formatting ---
-                    
-                    # A. Create Table BEFORE the first option
-                    first_opt = option_buffer[0]
-                    tbl = self.doc.add_table(rows=2, cols=2)
-                    tbl.autofit = False 
-                    tbl.allow_autofit = False
-                    
-                    # Insert table in the document flow
-                    first_opt._p.addprevious(tbl._tbl)
-                    
-                    # B. Fill Table (Row-Major Order: A, B, C, D)
-                    # A -> (0,0), B -> (0,1), C -> (1,0), D -> (1,1)
-                    coords = [(0,0), (0,1), (1,0), (1,1)]
-                    
-                    for idx, (row, col) in enumerate(coords):
-                        cell = tbl.cell(row, col)
-                        # Ensure cell has a paragraph (it usually does by default)
-                        if len(cell.paragraphs) == 0: cell.add_paragraph()
-                        cell_p = cell.paragraphs[0]
-                        
-                        # Transfer text
-                        original_text = option_buffer[idx].text.strip()
-                        cell_p.text = original_text
-                        
-                        # Remove Borders (Visual Cleanliness)
-                        if hasattr(self, '_set_cell_border'):
-                            self._set_cell_border(cell, top={"sz":0}, bottom={"sz":0}, left={"sz":0}, right={"sz":0})
-
-                        # Apply Body Styling
-                        for run in cell_p.runs:
-                            run.font.name = body_font
-                            run.font.size = Pt(body_size)
-                            run.bold = False
-                            run.font.color.rgb = RGBColor(0,0,0)
-
-                    # C. DELETE Original Paragraphs
-                    for opt_p in option_buffer:
-                        try:
-                            opt_p._element.getparent().remove(opt_p._element)
-                        except:
-                            pass # Already removed or detached
-
-                    # D. Reset Buffer for the next question
-                    option_buffer = []
-
-            else:
-                # If we hit text that is NOT an option (like "Q2..."), 
-                # clear the buffer. This prevents Q1 options mixing with Q2.
-                option_buffer = []
+    
 
 
     def _surgical_strip(self, paragraph, match):
@@ -2376,7 +2333,7 @@ class DocxFormatter:
         self.apply_layout_specs() 
         self.update_styles_defaults()
         # 1. STRUCTURE & CLEANUP
-        self.process_mcq_sections()
+        #self.process_mcq_sections()
         self.fit_content_to_margins()
         self.process_images()
         self.convert_floating_shapes_to_inline()
